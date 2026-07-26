@@ -5,19 +5,21 @@ const $ = (id) => document.getElementById(id);
 let state = {
   participantId: '',
   serverUrl: DEFAULT_SERVER,
+  websiteMode: 'real',
   tasks: null,
   currentTaskIndex: 0,
 };
 
 async function init() {
   const data = await chrome.storage.local.get([
-    'participantId', 'serverUrl', 'tasks', 'currentTaskIndex',
+    'participantId', 'serverUrl', 'websiteMode', 'tasks', 'currentTaskIndex',
   ]);
 
   if (data.participantId && data.tasks) {
     state = {
       participantId: data.participantId,
       serverUrl: data.serverUrl || DEFAULT_SERVER,
+      websiteMode: data.websiteMode || 'real',
       tasks: data.tasks,
       currentTaskIndex: data.currentTaskIndex || 0,
     };
@@ -104,8 +106,7 @@ function showError(containerId, msg) {
   setTimeout(() => el.classList.add('hidden'), 5000);
 }
 
-// Load tasks from server
-$('startBtn').addEventListener('click', async () => {
+async function loadTasks(websiteMode) {
   const pid = $('participantInput').value.trim();
   const server = $('serverInput').value.trim() || DEFAULT_SERVER;
 
@@ -114,11 +115,16 @@ $('startBtn').addEventListener('click', async () => {
     return;
   }
 
-  $('startBtn').disabled = true;
-  $('startBtn').textContent = 'Loading…';
+  $('loadRealBtn').disabled = true;
+  $('loadSyntheticBtn').disabled = true;
+  const activeBtn = websiteMode === 'synthetic' ? $('loadSyntheticBtn') : $('loadRealBtn');
+  const originalText = activeBtn.textContent;
+  activeBtn.textContent = 'Loading…';
 
   try {
-    const res = await fetch(`${server}/api/tasks?participantId=${encodeURIComponent(pid)}`);
+    const res = await fetch(
+      `${server}/api/tasks?participantId=${encodeURIComponent(pid)}&websiteMode=${encodeURIComponent(websiteMode)}`
+    );
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.error || `Server returned ${res.status}`);
@@ -131,12 +137,14 @@ $('startBtn').addEventListener('click', async () => {
 
     state.participantId = pid;
     state.serverUrl = server;
+    state.websiteMode = websiteMode;
     state.tasks = data.tasks;
     state.currentTaskIndex = data.currentTaskIndex || 0;
 
     await chrome.storage.local.set({
       participantId: pid,
       serverUrl: server,
+      websiteMode,
       tasks: data.tasks,
       currentTaskIndex: state.currentTaskIndex,
     });
@@ -149,87 +157,51 @@ $('startBtn').addEventListener('click', async () => {
   } catch (err) {
     showError('setupError', err.message);
   } finally {
-    $('startBtn').disabled = false;
-    $('startBtn').textContent = 'Load Tasks';
+    $('loadRealBtn').disabled = false;
+    $('loadSyntheticBtn').disabled = false;
+    activeBtn.textContent = originalText;
   }
-});
+}
 
-// Begin task — open site, start recording and tracking
+// Load tasks from server
+$('loadRealBtn').addEventListener('click', () => { void loadTasks('real'); });
+$('loadSyntheticBtn').addEventListener('click', () => { void loadTasks('synthetic'); });
+
+// Begin task — the background captures the current tab (this popup click is the
+// activeTab invocation) and opens the task site. The on-page panel takes over.
 $('beginTaskBtn').addEventListener('click', async () => {
-  const task = state.tasks[state.currentTaskIndex];
-  const now = Date.now();
-  const viewStart = new Date().toISOString();
+  showDuringTrack();
 
-  // Persist tracking state BEFORE navigating
-  await chrome.storage.local.set({
-    _tracking: true,
-    _originTime: now,
-    _viewStart: viewStart,
-  });
-
-  chrome.runtime.sendMessage({ type: 'CLEAR_INTERACTIONS' });
-
+  // Resolve the active tab here (the popup has a window context; the service
+  // worker does not) and hand its id to the background.
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 
-  // Start tab video recording
-  chrome.runtime.sendMessage({ type: 'BEGIN_TASK', tabId: tab.id }, (res) => {
-    if (chrome.runtime.lastError || !res?.ok) {
-      console.warn('Recording failed to start:', res?.error || chrome.runtime.lastError?.message);
-    }
+  const res = await new Promise((resolve) => {
+    chrome.runtime.sendMessage({ type: 'BEGIN_TASK', tabId: tab?.id }, (r) => resolve(chrome.runtime.lastError ? null : r));
   });
 
-  if (task.site_url) {
-    await chrome.tabs.update(tab.id, { url: task.site_url });
-  } else {
-    chrome.tabs.sendMessage(tab.id, { type: 'START_TRACKING' }, (res) => {
-      if (chrome.runtime.lastError) {
-        chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          files: ['content.js'],
-        }).then(() => {
-          chrome.tabs.sendMessage(tab.id, { type: 'START_TRACKING' });
-        });
-      }
-    });
+  if (!res?.ok) {
+    showError(
+      'taskError',
+      `Screen recording could not start${res?.error ? `: ${res.error}` : ''}. Your interactions are still being tracked.`,
+    );
   }
-
-  showDuringTrack();
 });
 
-// Done — stop tracking, snapshot interactions, stop recording, then show feedback
+// Done — hand off to the background, which stops tracking + recording and opens
+// the review/annotation editor window (same path the on-page Done control uses).
 $('doneBtn').addEventListener('click', async () => {
   $('doneBtn').disabled = true;
   $('doneBtn').textContent = 'Stopping…';
 
-  try {
-    // Tell content script to flush remaining interactions and stop
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    try {
-      await new Promise((resolve) => {
-        chrome.tabs.sendMessage(tab.id, { type: 'STOP_TRACKING' }, () => resolve());
-        setTimeout(resolve, 1000);
-      });
-    } catch { /* content script may be on a different page */ }
+  const res = await new Promise((resolve) => {
+    chrome.runtime.sendMessage({ type: 'FINISH_TASK' }, (r) => resolve(chrome.runtime.lastError ? null : r));
+  });
 
-    // Small delay to let the flush arrive at background
-    await new Promise(r => setTimeout(r, 300));
-
-    // Snapshot timing now (before user spends time on feedback)
-    const stored = await chrome.storage.local.get(['_viewStart']);
-    const viewStart = stored._viewStart || new Date().toISOString();
-    const durationMs = Date.now() - new Date(viewStart).getTime();
-    await chrome.storage.local.set({ _durationMs: durationMs, _viewStart: viewStart });
-
-    // Snapshot interactions and stop recording now, before feedback screen
-    await new Promise((resolve) => {
-      chrome.runtime.sendMessage({ type: 'SNAPSHOT_AND_STOP_RECORDING' }, resolve);
-    });
-
-    // Show feedback screen
-    showFeedback();
-  } catch (err) {
-    showError('taskError', err.message);
-  } finally {
+  if (res?.ok) {
+    window.close();
+  } else {
+    showError('taskError', res?.error || 'Failed to finish the task.');
     $('doneBtn').disabled = false;
     $('doneBtn').textContent = 'Done';
   }
@@ -283,20 +255,18 @@ $('skipFeedbackBtn').addEventListener('click', () => {
   submitTaskWithFeedback('');
 });
 
-// Skip task
+// Skip task — background stops recording and advances to the next task.
 $('skipBtn').addEventListener('click', async () => {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  try {
-    chrome.tabs.sendMessage(tab.id, { type: 'STOP_TRACKING' });
-  } catch { /* ignore */ }
-  chrome.runtime.sendMessage({ type: 'SKIP_TASK' });
-  chrome.runtime.sendMessage({ type: 'CLEAR_INTERACTIONS' });
-  await chrome.storage.local.remove(['_tracking', '_originTime', '_viewStart', '_durationMs', '_snapshotInteractions']);
+  $('skipBtn').disabled = true;
+  const res = await new Promise((resolve) => {
+    chrome.runtime.sendMessage({ type: 'SKIP_TASK_FULL' }, (r) => resolve(chrome.runtime.lastError ? null : r));
+  });
+  $('skipBtn').disabled = false;
 
-  state.currentTaskIndex++;
-  await chrome.storage.local.set({ currentTaskIndex: state.currentTaskIndex });
+  const data = await chrome.storage.local.get(['currentTaskIndex']);
+  state.currentTaskIndex = data.currentTaskIndex ?? (state.currentTaskIndex + 1);
 
-  if (state.currentTaskIndex >= state.tasks.length) {
+  if (res?.finished || state.currentTaskIndex >= state.tasks.length) {
     showDone();
   } else {
     showTask();
@@ -306,7 +276,7 @@ $('skipBtn').addEventListener('click', async () => {
 // Reset (shared logic for both reset buttons)
 async function resetStudy() {
   await chrome.storage.local.remove([
-    'participantId', 'tasks', 'currentTaskIndex',
+    'participantId', 'websiteMode', 'tasks', 'currentTaskIndex',
     '_tracking', '_originTime', '_viewStart', '_durationMs', '_snapshotInteractions',
   ]);
   chrome.runtime.sendMessage({ type: 'CLEAR_INTERACTIONS' });
@@ -319,6 +289,15 @@ $('resetBtn').addEventListener('click', resetStudy);
 $('headerResetBtn').addEventListener('click', async () => {
   if (confirm('Reset the study? This will return you to the setup screen.')) {
     resetStudy();
+  }
+});
+
+// Keep the persistent side panel in sync when the editor window advances the
+// task (it updates currentTaskIndex and clears the tracking flag from storage).
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') return;
+  if ('currentTaskIndex' in changes || 'tasks' in changes || 'participantId' in changes) {
+    init();
   }
 });
 
