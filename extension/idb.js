@@ -20,8 +20,8 @@ function openRecordingsDb() {
   });
 }
 
-function recordingKey(participantId, taskIndex) {
-  return `${participantId}__task${taskIndex}`;
+function recordingKey(participantId, taskIndex, mode = 'real') {
+  return `${participantId}__${mode}__task${taskIndex}`;
 }
 
 async function putRecording(key, blob) {

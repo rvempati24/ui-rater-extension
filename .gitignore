@@ -148,3 +148,8 @@ data/
 data/recordings/*
 !data/recordings/.gitkeep
 .DS_Store
+
+# UI Rater study runtime artifacts
+.study-logs/
+data/website-service/
+data/synthetic-websites/

@@ -1,4 +1,4 @@
-const DEFAULT_SERVER = 'https://ui-rater-production.up.railway.app';
+const DEFAULT_SERVER = 'http://localhost:3000';
 
 let collectedInteractions = [];
 let recordingTabId = null;
@@ -36,7 +36,7 @@ async function startRecording(tabId) {
   });
 }
 
-async function stopRecording(serverUrl, participantId, taskIndex) {
+async function stopRecording(serverUrl, participantId, taskIndex, websiteMode) {
   recordingTabId = null;
   return new Promise((resolve) => {
     chrome.runtime.sendMessage({
@@ -44,6 +44,7 @@ async function stopRecording(serverUrl, participantId, taskIndex) {
       serverUrl,
       participantId,
       taskIndex,
+      websiteMode,
     }, (res) => {
       resolve(res?.ok || false);
     });
@@ -66,10 +67,10 @@ function sendToTab(tabId, message) {
 async function snapshotAndStopRecording() {
   await chrome.storage.local.set({ _snapshotInteractions: [...collectedInteractions] });
   collectedInteractions = [];
-  const data = await chrome.storage.local.get(['serverUrl', 'participantId', 'currentTaskIndex']);
+  const data = await chrome.storage.local.get(['serverUrl', 'participantId', 'currentTaskIndex', 'websiteMode']);
   const serverUrl = data.serverUrl || DEFAULT_SERVER;
   const taskIndex = (data.currentTaskIndex || 0) + 1;
-  await stopRecording(serverUrl, data.participantId, taskIndex);
+  await stopRecording(serverUrl, data.participantId, taskIndex, data.websiteMode || 'real');
 }
 
 // Start the current task on the given tab: capture the tab (must happen while
@@ -131,7 +132,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (Array.isArray(msg.interactions)) {
       collectedInteractions.push(...msg.interactions);
     }
-    chrome.storage.local.get(['participantId', 'serverUrl', 'currentTaskIndex', 'tasks'], (data) => {
+    chrome.storage.local.get(['participantId', 'serverUrl', 'currentTaskIndex', 'tasks', 'websiteMode'], (data) => {
       if (!data.participantId || !data.tasks) return;
       const serverUrl = data.serverUrl || DEFAULT_SERVER;
       fetch(`${serverUrl}/api/partial-save`, {
@@ -140,6 +141,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         body: JSON.stringify({
           participantId: data.participantId,
           trialIndex: (data.currentTaskIndex || 0) + 1,
+          websiteMode: data.websiteMode || 'real',
           view_start: msg.viewStart,
           interactions: collectedInteractions,
         }),
@@ -226,9 +228,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         if (tabId != null) await sendToTab(tabId, { type: 'STOP_TRACKING' });
 
-        const data = await chrome.storage.local.get(['serverUrl', 'participantId', 'currentTaskIndex', 'tasks']);
+        const data = await chrome.storage.local.get(['serverUrl', 'participantId', 'currentTaskIndex', 'tasks', 'websiteMode']);
         const taskIndex = (data.currentTaskIndex || 0) + 1;
-        await stopRecording(data.serverUrl || DEFAULT_SERVER, data.participantId, taskIndex);
+        await stopRecording(data.serverUrl || DEFAULT_SERVER, data.participantId, taskIndex, data.websiteMode || 'real');
         collectedInteractions = [];
 
         const advanced = (data.currentTaskIndex || 0) + 1;
@@ -245,7 +247,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'COMPLETE_TASK') {
-    chrome.storage.local.get(['participantId', 'serverUrl', 'currentTaskIndex', 'tasks', '_snapshotInteractions'], async (data) => {
+    chrome.storage.local.get(['participantId', 'serverUrl', 'currentTaskIndex', 'tasks', 'websiteMode', '_snapshotInteractions'], async (data) => {
       if (!data.participantId || !data.tasks) {
         sendResponse({ ok: false, error: 'Not configured' });
         return;
@@ -256,6 +258,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const durationMs = msg.durationMs || 0;
       const feedback = msg.feedback || '';
       const issueMarkers = Array.isArray(msg.issueMarkers) ? msg.issueMarkers : [];
+      const websiteMode = data.websiteMode || 'real';
       const taskIndex = (data.currentTaskIndex || 0) + 1;
       const participantId = data.participantId;
 
@@ -266,6 +269,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           body: JSON.stringify({
             participantId,
             trialIndex: taskIndex,
+            websiteMode,
             view_start: viewStart,
             duration_ms: durationMs,
             interactions: allInteractions,
@@ -278,10 +282,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         collectedInteractions = [];
         await chrome.storage.local.remove(['_snapshotInteractions', '_reviewing', '_tracking', '_originTime', '_viewStart', '_durationMs']);
 
+        // Advance to the next task. On the final task this sets currentTaskIndex
+        // to tasks.length, which is what makes the popup + on-page panel show the
+        // "all complete" state instead of re-offering the last task.
         const nextIndex = taskIndex;
-        if (nextIndex < data.tasks.length) {
-          await chrome.storage.local.set({ currentTaskIndex: nextIndex });
-        }
+        await chrome.storage.local.set({ currentTaskIndex: nextIndex });
         sendResponse({ ok: true, finished: nextIndex >= data.tasks.length });
       } catch (err) {
         sendResponse({ ok: false, error: err.message });

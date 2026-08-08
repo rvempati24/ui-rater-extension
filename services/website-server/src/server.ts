@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   ContractError, errorEnvelope, validateWebsiteDeployment, validateWebsiteSourceRequest,
 } from '../../../packages/contracts/src/index.ts';
@@ -275,7 +276,7 @@ export async function createWebsiteServer(inputConfig?: WebsiteConfig) {
   return { server, runtime };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { runtime } = await createWebsiteServer();
   console.log(`Website Service listening on http://${runtime.config.host}:${runtime.config.port}`);
 }

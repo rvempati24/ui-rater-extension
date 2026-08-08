@@ -1,6 +1,6 @@
 import fs from 'fs/promises';
 import path from 'path';
-import { Trial, ResultsStore } from '@/types';
+import { Trial, ResultsStore, WebsiteMode } from '@/types';
 import { RESULTS_PATH } from './paths';
 
 const TMP_PATH = RESULTS_PATH + '.tmp';
@@ -38,8 +38,11 @@ export function withResultsLock<T>(fn: (data: ResultsStore) => Promise<T>): Prom
 }
 
 export async function getParticipantTrials(
-  participantId: string
+  participantId: string,
+  mode: WebsiteMode = 'real'
 ): Promise<Trial[] | null> {
   const data = await readResults();
-  return data[participantId]?.trials ?? null;
+  const participant = data[participantId];
+  if (!participant) return null;
+  return (mode === 'synthetic' ? participant.synthetic_trials : participant.trials) ?? null;
 }

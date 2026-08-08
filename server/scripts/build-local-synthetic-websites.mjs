@@ -1,11 +1,15 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const cwd = process.cwd();
-const dataDir = path.join(cwd, 'data');
-const configDir = path.join(cwd, 'config');
+// Resolve paths from this script's location so output lands where the server
+// reads it (the repo-root data dir), no matter where the script is invoked.
+const scriptDir = path.dirname(fileURLToPath(import.meta.url)); // server/scripts
+const serverDir = path.resolve(scriptDir, '..');               // server
+const repoRoot = path.resolve(serverDir, '..');                // repo root
+const configDir = path.join(serverDir, 'config');
 const trialsConfigPath = path.join(configDir, 'trials-config.json');
-const outputRoot = path.join(dataDir, 'synthetic-websites');
+const outputRoot = path.join(repoRoot, 'data', 'synthetic-websites');
 
 function escapeHtml(value) {
   return value

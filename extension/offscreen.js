@@ -7,7 +7,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg.type === 'STOP_RECORDING') {
-    stopRecording(msg.serverUrl, msg.participantId, msg.taskIndex)
+    stopRecording(msg.serverUrl, msg.participantId, msg.taskIndex, msg.websiteMode || 'real')
       .then((result) => sendResponse(result))
       .catch(e => sendResponse({ ok: false, error: e.message }));
     return true;
@@ -38,8 +38,9 @@ async function startRecording(streamId) {
   recorder.start(1000);
 }
 
-async function stopRecording(serverUrl, participantId, taskIndex) {
+async function stopRecording(serverUrl, participantId, taskIndex, websiteMode) {
   if (!recorder || recorder.state === 'inactive') return { ok: false, error: 'Not recording' };
+  const mode = websiteMode === 'synthetic' ? 'synthetic' : 'real';
 
   return new Promise((resolve) => {
     recorder.onstop = async () => {
@@ -53,7 +54,7 @@ async function stopRecording(serverUrl, participantId, taskIndex) {
       // back immediately, without waiting on (or depending on) the upload.
       if (participantId && taskIndex) {
         try {
-          await putRecording(recordingKey(participantId, taskIndex), blob);
+          await putRecording(recordingKey(participantId, taskIndex, mode), blob);
         } catch (e) {
           console.warn('Failed to stash recording for editor:', e?.message || e);
         }
@@ -62,7 +63,7 @@ async function stopRecording(serverUrl, participantId, taskIndex) {
       if (serverUrl && participantId && taskIndex) {
         try {
           const res = await fetch(
-            `${serverUrl}/api/upload-recording?participantId=${participantId}&taskIndex=${taskIndex}`,
+            `${serverUrl}/api/upload-recording?participantId=${participantId}&taskIndex=${taskIndex}&websiteMode=${mode}`,
             { method: 'POST', body: blob }
           );
           if (!res.ok) throw new Error(`Upload failed: ${res.status}`);

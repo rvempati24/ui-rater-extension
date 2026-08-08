@@ -3,7 +3,7 @@
 // participant drop timestamped issue markers with optional notes, then submits the
 // markers + overall feedback and advances the study to the next task.
 
-const DEFAULT_SERVER = 'https://ui-rater-production.up.railway.app';
+const DEFAULT_SERVER = 'http://localhost:3000';
 
 const $ = (id) => document.getElementById(id);
 
@@ -97,7 +97,7 @@ function setStatus(msg, kind) {
 
 async function loadContext() {
   const data = await chrome.storage.local.get([
-    'participantId', 'serverUrl', 'tasks', 'currentTaskIndex', '_viewStart', '_durationMs',
+    'participantId', 'serverUrl', 'websiteMode', 'tasks', 'currentTaskIndex', '_viewStart', '_durationMs',
   ]);
 
   if (!data.participantId || !Array.isArray(data.tasks)) {
@@ -109,6 +109,7 @@ async function loadContext() {
   ctx = {
     participantId: data.participantId,
     serverUrl: data.serverUrl || DEFAULT_SERVER,
+    websiteMode: data.websiteMode === 'synthetic' ? 'synthetic' : 'real',
     taskIndex: index + 1,
     total: data.tasks.length,
     promptText: task ? task.task_prompt : '',
@@ -134,7 +135,7 @@ async function loadVideo() {
   // Fast path: the offscreen recorder may have stashed the blob locally.
   let blob = null;
   try {
-    blob = await getRecording(recordingKey(ctx.participantId, ctx.taskIndex));
+    blob = await getRecording(recordingKey(ctx.participantId, ctx.taskIndex, ctx.websiteMode));
   } catch (e) {
     console.warn('Failed to read recording from IndexedDB:', e);
   }
@@ -148,7 +149,8 @@ async function loadVideo() {
   // Fall back to the copy the extension already uploaded to the server. If that
   // load also fails, show the "recording unavailable" notice.
   const serverSrc = `${ctx.serverUrl}/api/upload-recording`
-    + `?participantId=${encodeURIComponent(ctx.participantId)}&taskIndex=${ctx.taskIndex}`;
+    + `?participantId=${encodeURIComponent(ctx.participantId)}&taskIndex=${ctx.taskIndex}`
+    + `&websiteMode=${ctx.websiteMode}`;
   video.addEventListener('error', markVideoMissing, { once: true });
   video.src = serverSrc;
 }
@@ -180,7 +182,7 @@ async function submit() {
     }
 
     // Clean up the local recording and per-attempt timing state.
-    try { await deleteRecording(recordingKey(ctx.participantId, ctx.taskIndex)); } catch { /* ignore */ }
+    try { await deleteRecording(recordingKey(ctx.participantId, ctx.taskIndex, ctx.websiteMode)); } catch { /* ignore */ }
     if (videoUrl) URL.revokeObjectURL(videoUrl);
     await chrome.storage.local.remove(['_tracking', '_originTime', '_viewStart', '_durationMs']);
 
