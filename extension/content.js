@@ -276,7 +276,9 @@
         const active = !!(d.participantId && Array.isArray(d.tasks) && d.tasks.length);
         if (!active) { updatePanel(null); return; }
         const idx = d.currentTaskIndex || 0;
-        if (idx >= d.tasks.length) { updatePanel({ mode: 'done' }); return; }
+        // Study finished: remove the panel entirely so it doesn't keep
+        // reappearing on every page/navigation after completion.
+        if (idx >= d.tasks.length) { updatePanel(null); return; }
         const task = d.tasks[idx] || {};
         const mode = d._tracking ? 'tracking' : (d._reviewing ? 'reviewing' : 'idle');
         updatePanel({ mode, taskNum: idx + 1, total: d.tasks.length, prompt: task.task_prompt });
