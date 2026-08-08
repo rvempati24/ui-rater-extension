@@ -73,7 +73,10 @@ export interface TrialConfigEntry {
 }
 
 export interface ParticipantData {
-  trials: Trial[];
+  trials: Trial[];                 // real-website run
+  synthetic_trials?: Trial[];      // synthetic (VPS-hosted) run
 }
+
+export type WebsiteMode = 'real' | 'synthetic';
 
 export type ResultsStore = Record<string, ParticipantData>;

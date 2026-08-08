@@ -23,3 +23,4 @@ const CONFIG_DIR = fs.existsSync(configCandidate) ? configCandidate : configFall
 
 export const PARTICIPANTS_PATH = path.join(CONFIG_DIR, 'participants.json');
 export const TRIALS_CONFIG_PATH = path.join(CONFIG_DIR, 'trials-config.json');
+export const SYNTHETIC_SITES_CONFIG_PATH = path.join(CONFIG_DIR, 'synthetic-sites.json');

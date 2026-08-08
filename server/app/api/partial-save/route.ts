@@ -5,15 +5,18 @@ import { InteractionEvent } from '@/types';
 export async function POST(req: NextRequest) {
   try {
     const body = JSON.parse(await req.text());
-    const { participantId, trialIndex, view_start, interactions } = body;
+    const { participantId, trialIndex, websiteMode, view_start, interactions } = body;
+    const mode = websiteMode === 'synthetic' ? 'synthetic' : 'real';
 
     if (!participantId || typeof trialIndex !== 'number') {
       return NextResponse.json({ ok: true });
     }
 
     await withResultsLock(async (data) => {
-      const trial = data[participantId]?.trials
-        .find(t => t.index === trialIndex);
+      const trials = mode === 'synthetic'
+        ? data[participantId]?.synthetic_trials
+        : data[participantId]?.trials;
+      const trial = trials?.find(t => t.index === trialIndex);
       if (!trial) return;
 
       if (view_start && !trial.view_start) {

@@ -1,0 +1,15 @@
+{
+  "_comment": "Curated list of VPS-hosted site names for synthetic mode — the SAME set for every participant. Names must match the 'site' values from the VPS API /status. One task per site is used. Edit this list to change which hosted sites participants see.",
+  "sites": [
+    "amazon",
+    "booking.com",
+    "airbnb",
+    "expedia",
+    "coursera",
+    "espn",
+    "ebay",
+    "best-buy",
+    "allrecipes",
+    "amtrak"
+  ]
+}

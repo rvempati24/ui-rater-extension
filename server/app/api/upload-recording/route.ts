@@ -3,9 +3,18 @@ import path from 'path';
 import fs from 'fs/promises';
 import { RECORDINGS_DIR } from '@/lib/paths';
 
+function recordingFilename(participantId: string, taskIndex: string, mode: string): string {
+  // Real keeps its legacy name; synthetic is namespaced so the two runs' videos
+  // don't overwrite each other.
+  return mode === 'synthetic'
+    ? `${participantId}_synthetic_task${taskIndex}.webm`
+    : `${participantId}_task${taskIndex}.webm`;
+}
+
 export async function POST(req: NextRequest) {
   const participantId = req.nextUrl.searchParams.get('participantId');
   const taskIndex = req.nextUrl.searchParams.get('taskIndex');
+  const mode = req.nextUrl.searchParams.get('websiteMode') === 'synthetic' ? 'synthetic' : 'real';
 
   if (!participantId || !taskIndex) {
     return NextResponse.json({ error: 'Missing participantId or taskIndex' }, { status: 400 });
@@ -14,7 +23,7 @@ export async function POST(req: NextRequest) {
   const recordingsDir = RECORDINGS_DIR;
   await fs.mkdir(recordingsDir, { recursive: true });
 
-  const filename = `${participantId}_task${taskIndex}.webm`;
+  const filename = recordingFilename(participantId, taskIndex, mode);
   const filepath = path.join(recordingsDir, filename);
 
   const buffer = Buffer.from(await req.arrayBuffer());
@@ -27,6 +36,7 @@ export async function POST(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const participantId = req.nextUrl.searchParams.get('participantId');
   const taskIndex = req.nextUrl.searchParams.get('taskIndex');
+  const mode = req.nextUrl.searchParams.get('websiteMode') === 'synthetic' ? 'synthetic' : 'real';
 
   if (!participantId || !taskIndex) {
     return NextResponse.json({ error: 'Missing participantId or taskIndex' }, { status: 400 });
@@ -36,7 +46,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid participantId or taskIndex' }, { status: 400 });
   }
 
-  const filepath = path.join(RECORDINGS_DIR, `${participantId}_task${taskIndex}.webm`);
+  const filepath = path.join(RECORDINGS_DIR, recordingFilename(participantId, taskIndex, mode));
 
   try {
     const buffer = await fs.readFile(filepath);

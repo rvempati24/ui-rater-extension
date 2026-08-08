@@ -1,4 +1,4 @@
-const DEFAULT_SERVER = 'https://ui-rater-production.up.railway.app';
+const DEFAULT_SERVER = 'http://localhost:3000';
 
 const $ = (id) => document.getElementById(id);
 

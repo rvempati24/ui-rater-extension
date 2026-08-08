@@ -23,7 +23,8 @@ function normalizeMarkers(raw: unknown): IssueMarker[] | null {
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
-  const { participantId, trialIndex, view_start, duration_ms, interactions, feedback, issue_markers } = body;
+  const { participantId, trialIndex, websiteMode, view_start, duration_ms, interactions, feedback, issue_markers } = body;
+  const mode = websiteMode === 'synthetic' ? 'synthetic' : 'real';
 
   if (!participantId || typeof participantId !== 'string') {
     return NextResponse.json({ error: 'Missing participantId' }, { status: 400 });
@@ -37,8 +38,10 @@ export async function POST(req: NextRequest) {
       const participant = data[participantId];
       if (!participant) throw new Error(`Participant "${participantId}" not found`);
 
-      const trial = participant.trials.find(t => t.index === trialIndex);
-      if (!trial) throw new Error(`Trial ${trialIndex} not found`);
+      const trials = mode === 'synthetic' ? participant.synthetic_trials : participant.trials;
+      if (!trials) throw new Error(`No ${mode} trials for participant "${participantId}"`);
+      const trial = trials.find(t => t.index === trialIndex);
+      if (!trial) throw new Error(`Trial ${trialIndex} not found in ${mode} run`);
 
       trial.completed = true;
       trial.timestamp = new Date().toISOString();

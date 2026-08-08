@@ -1,7 +1,8 @@
 import crypto from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
-import { SYNTHETIC_WEBSITES_DIR } from '@/lib/paths';
+import { SYNTHETIC_WEBSITES_DIR, SYNTHETIC_SITES_CONFIG_PATH } from '@/lib/paths';
+import { TrialConfigEntry } from '@/types';
 
 interface TrialTaskConfig {
   slug: string;
@@ -63,6 +64,57 @@ const SYNTHETIC_WEBSITE_PROVIDER = (process.env.SYNTHETIC_WEBSITE_PROVIDER || 'l
 const LOCAL_SYNTHETIC_REPO_ROOT = path.resolve(process.env.LOCAL_SYNTHETIC_WEBSITE_REPO_ROOT || SYNTHETIC_WEBSITES_DIR);
 const POLL_TIMEOUT_MS = 8000;
 const POLL_INTERVAL_MS = 200;
+
+// mind2web provider: sites are hosted on the VPS; we just fetch the URL list from
+// the VPS API (token stays here in the server env, never in the extension).
+const MIND2WEB_API_URL = (process.env.MIND2WEB_API_URL || '').replace(/\/$/, '');
+const MIND2WEB_API_TOKEN = process.env.MIND2WEB_API_TOKEN || '';
+// Task slugs that don't match a hosted site name 1:1.
+const MIND2WEB_ALIASES: Record<string, string> = {
+  booking: 'booking.com',
+};
+
+interface Mind2webSite { site: string; url: string; }
+let mind2webCache: { at: number; sites: Mind2webSite[] } | null = null;
+
+async function fetchMind2webSites(): Promise<Mind2webSite[]> {
+  if (!MIND2WEB_API_URL) {
+    throw new Error('MIND2WEB_API_URL is required when SYNTHETIC_WEBSITE_PROVIDER=mind2web');
+  }
+  if (mind2webCache && Date.now() - mind2webCache.at < 5000) return mind2webCache.sites;
+  const headers: Record<string, string> = {};
+  if (MIND2WEB_API_TOKEN) headers.Authorization = `Bearer ${MIND2WEB_API_TOKEN}`;
+  const res = await fetch(`${MIND2WEB_API_URL}/api/mind2web/status`, { headers, cache: 'no-store' });
+  if (!res.ok) throw new Error(`mind2web API returned ${res.status}`);
+  const data = await res.json() as { sites?: Mind2webSite[] };
+  const sites = Array.isArray(data.sites) ? data.sites : [];
+  if (sites.length === 0) throw new Error('mind2web API reported no hosted sites (is hosting started?)');
+  mind2webCache = { at: Date.now(), sites };
+  return sites;
+}
+
+function resolveMind2webUrl(slug: string, sites: Mind2webSite[]): string | null {
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const bySite = new Map(sites.map((s) => [s.site, s.url]));
+  if (bySite.has(slug)) return bySite.get(slug)!;
+  const alias = MIND2WEB_ALIASES[slug];
+  if (alias && bySite.has(alias)) return bySite.get(alias)!;
+  const byNorm = new Map(sites.map((s) => [norm(s.site), s.url]));
+  if (byNorm.has(norm(slug))) return byNorm.get(norm(slug))!;
+  const starts = sites.filter((s) => norm(s.site).startsWith(norm(slug)));
+  if (starts.length === 1) return starts[0].url;
+  return null;
+}
+
+async function getMind2webTaskUrl(task: TrialTaskConfig): Promise<string> {
+  const sites = await fetchMind2webSites();
+  const url = resolveMind2webUrl(task.slug, sites);
+  if (!url) {
+    const names = sites.map((s) => s.site).sort().join(', ');
+    throw new Error(`No hosted mind2web site for task "${task.slug}". Available: ${names}`);
+  }
+  return appendStartPath(url, '/');
+}
 
 function appendStartPath(baseUrl: string, startPath = '/'): string {
   const url = new URL(baseUrl);
@@ -151,6 +203,77 @@ class HuggingFaceSyntheticWebsiteProvider implements SyntheticWebsiteProvider {
   }
 }
 
+// Which synthetic provider is active (the tasks route uses this to decide whether
+// synthetic mode is VPS-driven).
+export const SYNTHETIC_PROVIDER = SYNTHETIC_WEBSITE_PROVIDER;
+
+interface Mind2webSiteTask { prompt: string; slug?: string; start_path?: string; }
+interface Mind2webSiteFull { site: string; url: string; tasks?: Mind2webSiteTask[]; }
+let mind2webTasksCache: { at: number; sites: Mind2webSiteFull[] } | null = null;
+
+async function readCuratedSites(): Promise<string[]> {
+  try {
+    const parsed = JSON.parse(await fs.readFile(SYNTHETIC_SITES_CONFIG_PATH, 'utf8'));
+    const list = Array.isArray(parsed) ? parsed : parsed?.sites;
+    return Array.isArray(list) ? list.filter((s: unknown): s is string => typeof s === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+async function fetchMind2webSitesWithTasks(): Promise<Mind2webSiteFull[]> {
+  if (!MIND2WEB_API_URL) {
+    throw new Error('MIND2WEB_API_URL is required when SYNTHETIC_WEBSITE_PROVIDER=mind2web');
+  }
+  if (mind2webTasksCache && Date.now() - mind2webTasksCache.at < 5000) return mind2webTasksCache.sites;
+  const headers: Record<string, string> = {};
+  if (MIND2WEB_API_TOKEN) headers.Authorization = `Bearer ${MIND2WEB_API_TOKEN}`;
+  const res = await fetch(`${MIND2WEB_API_URL}/api/mind2web/status?tasks=1`, { headers, cache: 'no-store' });
+  if (!res.ok) throw new Error(`mind2web API returned ${res.status}`);
+  const data = await res.json() as { sites?: Mind2webSiteFull[] };
+  const sites = Array.isArray(data.sites) ? data.sites : [];
+  if (sites.length === 0) throw new Error('mind2web API reported no hosted sites (is hosting started?)');
+  mind2webTasksCache = { at: Date.now(), sites };
+  return sites;
+}
+
+// Build the synthetic task set from the curated site list + the VPS: one task per
+// curated site, in the curated order. Returns config entries (with site_url) the
+// tasks route uses both to generate trials and to render the task list.
+export async function getSyntheticSiteConfigs(): Promise<TrialConfigEntry[]> {
+  const curated = await readCuratedSites();
+  if (curated.length === 0) {
+    throw new Error('No curated synthetic sites configured (server/config/synthetic-sites.json)');
+  }
+  const sites = await fetchMind2webSitesWithTasks();
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const byExact = new Map(sites.map((s) => [s.site, s]));
+  const byNorm = new Map(sites.map((s) => [norm(s.site), s]));
+
+  const configs: TrialConfigEntry[] = [];
+  const missing: string[] = [];
+  for (const name of curated) {
+    const match = byExact.get(name)
+      ?? (MIND2WEB_ALIASES[name] ? byExact.get(MIND2WEB_ALIASES[name]) : undefined)
+      ?? byNorm.get(norm(name));
+    const task = match?.tasks?.[0];
+    if (!match || !task) { missing.push(name); continue; }
+    configs.push({
+      slug: name,
+      group: name,
+      plain_app: name,
+      task_prompt: task.prompt,
+      site_url: appendStartPath(match.url, task.start_path || '/'),
+      defects: [],
+      suggested_flows: [],
+    });
+  }
+  if (configs.length === 0) {
+    throw new Error(`None of the curated synthetic sites are hosted. Missing: ${missing.join(', ')}`);
+  }
+  return configs;
+}
+
 function createSyntheticWebsiteProvider(): SyntheticWebsiteProvider {
   switch (SYNTHETIC_WEBSITE_PROVIDER) {
     case 'local':
@@ -163,6 +286,11 @@ function createSyntheticWebsiteProvider(): SyntheticWebsiteProvider {
 }
 
 export async function getSyntheticTaskUrl(task: TrialTaskConfig): Promise<string> {
+  // The VPS already hosts these sites; just resolve the public URL and return it.
+  if (SYNTHETIC_WEBSITE_PROVIDER === 'mind2web') {
+    return getMind2webTaskUrl(task);
+  }
+
   const provider = createSyntheticWebsiteProvider();
   const prepared = await provider.prepareWebsiteSource(task);
   const suffix = crypto.createHash('sha256')
