@@ -255,7 +255,7 @@ async function fetchMind2webSitesWithTasks(): Promise<Mind2webSiteFull[]> {
   if (!MIND2WEB_API_URL) {
     throw new Error('MIND2WEB_API_URL is required when SYNTHETIC_WEBSITE_PROVIDER=mind2web');
   }
-  if (mind2webTasksCache && Date.now() - mind2webTasksCache.at < 5000) return mind2webTasksCache.sites;
+  if (mind2webTasksCache && Date.now() - mind2webTasksCache.at < 600000) return mind2webTasksCache.sites;
   const headers: Record<string, string> = {};
   if (MIND2WEB_API_TOKEN) headers.Authorization = `Bearer ${MIND2WEB_API_TOKEN}`;
   const res = await fetch(`${MIND2WEB_API_URL}/api/mind2web/status?tasks=1`, { headers, cache: 'no-store' });
