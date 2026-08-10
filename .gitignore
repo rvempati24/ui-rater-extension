@@ -149,7 +149,12 @@ data/recordings/*
 !data/recordings/.gitkeep
 .DS_Store
 
-# UI Rater study runtime artifacts
+# UI Rater study runtime artifacts — local only, never commit
 .study-logs/
 data/website-service/
 data/synthetic-websites/
+data/backups/
+data/results.json
+data/recordings/*.webm
+data/**/.DS_Store
+.DS_Store
