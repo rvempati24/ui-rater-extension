@@ -73,6 +73,36 @@ const MIND2WEB_API_TOKEN = process.env.MIND2WEB_API_TOKEN || '';
 const MIND2WEB_ALIASES: Record<string, string> = {
   booking: 'booking.com',
 };
+// How many (site, task) pairs a synthetic session contains.
+const SYNTHETIC_TASK_COUNT = Number(process.env.SYNTHETIC_TASK_COUNT || '15');
+
+// Deterministic per-participant RNG so a participant always gets the same random
+// selection (idempotent even if trials are regenerated).
+function hashSeed(str: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function seededShuffle<T>(arr: T[], rng: () => number): T[] {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
 
 interface Mind2webSite { site: string; url: string; }
 let mind2webCache: { at: number; sites: Mind2webSite[] } | null = null;
@@ -237,41 +267,53 @@ async function fetchMind2webSitesWithTasks(): Promise<Mind2webSiteFull[]> {
   return sites;
 }
 
-// Build the synthetic task set from the curated site list + the VPS: one task per
-// curated site, in the curated order. Returns config entries (with site_url) the
-// tasks route uses both to generate trials and to render the task list.
-export async function getSyntheticSiteConfigs(): Promise<TrialConfigEntry[]> {
-  const curated = await readCuratedSites();
-  if (curated.length === 0) {
-    throw new Error('No curated synthetic sites configured (server/config/synthetic-sites.json)');
-  }
+// Build the synthetic task set: from the curated pool (synthetic-sites.json),
+// pick up to SYNTHETIC_TASK_COUNT random sites, and one random task within each.
+// Selection is seeded by participantId so it's stable per participant.
+// `synthetic-sites.json` is the eligibility POOL; leave it empty/absent to draw
+// from ALL hosted sites.
+export async function getSyntheticSiteConfigs(participantId: string): Promise<TrialConfigEntry[]> {
   const sites = await fetchMind2webSitesWithTasks();
+  const withTasks = sites.filter((s) => Array.isArray(s.tasks) && s.tasks.length > 0);
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const byExact = new Map(sites.map((s) => [s.site, s]));
-  const byNorm = new Map(sites.map((s) => [norm(s.site), s]));
+  const byExact = new Map(withTasks.map((s) => [s.site, s]));
+  const byNorm = new Map(withTasks.map((s) => [norm(s.site), s]));
 
-  const configs: TrialConfigEntry[] = [];
-  const missing: string[] = [];
-  for (const name of curated) {
-    const match = byExact.get(name)
-      ?? (MIND2WEB_ALIASES[name] ? byExact.get(MIND2WEB_ALIASES[name]) : undefined)
-      ?? byNorm.get(norm(name));
-    const task = match?.tasks?.[0];
-    if (!match || !task) { missing.push(name); continue; }
-    configs.push({
-      slug: name,
-      group: name,
-      plain_app: name,
+  // Resolve the eligible pool (curated names -> hosted sites, else all hosted).
+  const curated = await readCuratedSites();
+  let pool: Mind2webSiteFull[];
+  if (curated.length > 0) {
+    const seen = new Set<string>();
+    pool = [];
+    for (const name of curated) {
+      const match = byExact.get(name)
+        ?? (MIND2WEB_ALIASES[name] ? byExact.get(MIND2WEB_ALIASES[name]) : undefined)
+        ?? byNorm.get(norm(name));
+      if (match && !seen.has(match.site)) { seen.add(match.site); pool.push(match); }
+    }
+  } else {
+    pool = withTasks;
+  }
+  if (pool.length === 0) {
+    throw new Error('No curated synthetic sites are hosted (check synthetic-sites.json vs VPS /status).');
+  }
+
+  const rng = mulberry32(hashSeed(participantId || 'default'));
+  const chosen = seededShuffle(pool, rng).slice(0, SYNTHETIC_TASK_COUNT);
+
+  return chosen.map((site) => {
+    const tasks = site.tasks!;
+    const task = tasks[Math.floor(rng() * tasks.length)];
+    return {
+      slug: site.site,
+      group: site.site,
+      plain_app: site.site,
       task_prompt: task.prompt,
-      site_url: appendStartPath(match.url, task.start_path || '/'),
+      site_url: appendStartPath(site.url, task.start_path || '/'),
       defects: [],
       suggested_flows: [],
-    });
-  }
-  if (configs.length === 0) {
-    throw new Error(`None of the curated synthetic sites are hosted. Missing: ${missing.join(', ')}`);
-  }
-  return configs;
+    };
+  });
 }
 
 function createSyntheticWebsiteProvider(): SyntheticWebsiteProvider {

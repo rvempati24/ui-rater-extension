@@ -1,15 +1,26 @@
 {
-  "_comment": "Curated list of VPS-hosted site names for synthetic mode — the SAME set for every participant. Names must match the 'site' values from the VPS API /status. One task per site is used. Edit this list to change which hosted sites participants see.",
+  "_comment": "Curated list of VPS-hosted site names for synthetic mode — the SAME set for every participant. Names must match the 'site' values from the VPS API /status. One task per site is used. Trim this list to shorten a session.",
   "sites": [
-    "amazon",
-    "booking.com",
     "airbnb",
+    "apartments",
+    "apple",
+    "boardgamegeek",
+    "cabelas",
+    "cars",
+    "coursera.org",
+    "discogs",
+    "enterprise",
     "expedia",
-    "coursera",
-    "espn",
-    "ebay",
-    "best-buy",
-    "allrecipes",
-    "amtrak"
+    "exploretock",
+    "linkedin",
+    "mayoclinic.org",
+    "nfl",
+    "ohio.gov",
+    "osu.edu",
+    "redbox",
+    "rentalcars",
+    "tesla",
+    "uhaul",
+    "ups"
   ]
 }

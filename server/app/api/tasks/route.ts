@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
   if (websiteMode === 'synthetic' && SYNTHETIC_PROVIDER === 'mind2web') {
     let configs;
     try {
-      configs = await getSyntheticSiteConfigs();
+      configs = await getSyntheticSiteConfigs(participantId);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to load synthetic sites';
       return NextResponse.json({ error: message }, { status: 502 });
