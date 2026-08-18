@@ -1,0 +1,8 @@
+[
+  "_comment: This file is a placeholder. The real participants.json is NOT in git.",
+  "_comment: Participants receive this repo, so shipping the ID list here would hand",
+  "_comment: every participant everyone else's credential.",
+  "_comment: Generate the real list on the collection server:",
+  "_comment:   node scripts/generate-participant-ids.mjs",
+  "T001-changeme"
+]

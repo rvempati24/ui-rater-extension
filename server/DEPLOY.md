@@ -27,8 +27,10 @@ Two VPSes are involved and they are deliberately separate:
   no token.
 - **Participant IDs are unguessable** (`P001-7f3a9c2e`). Since the extension
   carries no token, the ID *is* the credential: it's the only thing standing
-  between a public URL and an open write endpoint. Regenerate with
-  `node scripts/generate-participant-ids.mjs`.
+  between a public URL and an open write endpoint. `config/participants.json` is
+  therefore **not in git** — participants receive a copy of this repo, so a
+  committed list would hand every participant everyone else's credential.
+  Generate it on this server with `node scripts/generate-participant-ids.mjs`.
 - **The store is sharded per participant**, so concurrent participants don't
   contend on one document and one corrupt file can't take out the study.
 
@@ -65,9 +67,13 @@ npm run build
 Make sure the participant/task config is present and `data/` is writable:
 
 ```bash
-ls config/participants.json config/trials-config.json   # participants are pre-seeded
+node scripts/generate-participant-ids.mjs     # creates config/participants.json
+ls config/trials-config.json                  # task list ships with the repo
 mkdir -p ../data/recordings ../data/participants
 ```
+
+`generate-participant-ids.mjs` refuses to overwrite an existing list without
+`--force` — regenerating mid-study locks out everyone already holding an ID.
 
 ### 3. Configure
 

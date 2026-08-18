@@ -163,3 +163,7 @@ data/**/.DS_Store
 
 # Archived local data snapshots (never commit)
 .archive/
+
+# The participant allowlist is the study's credential set, and participants get
+# a copy of this repo — generate it on the server, never commit it.
+server/config/participants.json
