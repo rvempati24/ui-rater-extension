@@ -154,7 +154,12 @@ data/recordings/*
 data/website-service/
 data/synthetic-websites/
 data/backups/
+data/participants/
 data/results.json
+data/results.json.pre-shard
 data/recordings/*.webm
 data/**/.DS_Store
 .DS_Store
+
+# Archived local data snapshots (never commit)
+.archive/

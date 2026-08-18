@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getParticipantTrials, withResultsLock } from '@/lib/results';
+import { getParticipantTrials, withParticipant } from '@/lib/results';
 import { getTrialConfigs } from '@/lib/manifest';
 import { generateTrials } from '@/lib/trials';
 import { isValidParticipant } from '@/lib/participants';
@@ -35,12 +35,13 @@ export async function GET(req: NextRequest) {
 
     let synthTrials = await getParticipantTrials(participantId, 'synthetic');
     if (!synthTrials || synthTrials.length === 0) {
-      synthTrials = await withResultsLock(async (data) => {
-        if (data[participantId]?.synthetic_trials?.length) return data[participantId].synthetic_trials!;
+      synthTrials = await withParticipant(participantId, async (current) => {
+        if (current?.synthetic_trials?.length) {
+          return { data: current, result: current.synthetic_trials };
+        }
         const generated = generateTrials(configs);
-        const existing = data[participantId] || { trials: [] };
-        data[participantId] = { ...existing, synthetic_trials: generated };
-        return generated;
+        const next = { ...(current ?? { trials: [] }), synthetic_trials: generated };
+        return { data: next, result: generated };
       });
     }
 
@@ -64,12 +65,12 @@ export async function GET(req: NextRequest) {
   let trials = await getParticipantTrials(participantId, 'real');
 
   if (!trials || trials.length === 0) {
-    trials = await withResultsLock(async (data) => {
-      if (data[participantId]?.trials?.length > 0) return data[participantId].trials;
-      const configs = await getTrialConfigs();
+    const configs = await getTrialConfigs();
+    trials = await withParticipant(participantId, async (current) => {
+      if (current?.trials?.length) return { data: current, result: current.trials };
       const generated = generateTrials(configs);
-      data[participantId] = { ...(data[participantId] || {}), trials: generated };
-      return generated;
+      const next = { ...(current ?? {}), trials: generated };
+      return { data: next, result: generated };
     });
   }
 

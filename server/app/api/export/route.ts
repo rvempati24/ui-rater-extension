@@ -1,16 +1,19 @@
 import { NextResponse } from 'next/server';
-import fs from 'fs/promises';
-import { RESULTS_PATH } from '@/lib/paths';
+import { readAllParticipants } from '@/lib/results';
 
+// Admin-gated (see middleware.ts). Merges the per-participant shards back into
+// the single `{ [participantId]: ParticipantData }` document the analysis
+// pipeline consumes.
 export async function GET() {
   try {
-    const raw = await fs.readFile(RESULTS_PATH, 'utf-8');
-    const all = JSON.parse(raw) as Record<string, Record<string, unknown>>;
+    const all = await readAllParticipants();
 
-    // Only include participants with task trials, not old comparison-arena data.
+    // Keep participants who have a run of either kind. (The old filter checked
+    // only for `trials`, which would have silently dropped anyone who did the
+    // synthetic run alone.)
     const filtered: Record<string, unknown> = {};
     for (const [pid, data] of Object.entries(all)) {
-      if (data && 'trials' in data) {
+      if (data && (Array.isArray(data.trials) || Array.isArray(data.synthetic_trials))) {
         filtered[pid] = data;
       }
     }
@@ -22,7 +25,7 @@ export async function GET() {
         'Content-Disposition': `attachment; filename="task-trace-results_${new Date().toISOString().slice(0, 10)}.json"`,
       },
     });
-  } catch {
-    return NextResponse.json({ error: 'results.json not found' }, { status: 404 });
+  } catch (err) {
+    return NextResponse.json({ error: String(err) }, { status: 500 });
   }
 }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { withResultsLock } from '@/lib/results';
+import { withExistingParticipant, isSafeParticipantId } from '@/lib/results';
+import { backupParticipant } from '@/lib/backup';
 import { InteractionEvent, IssueMarker } from '@/types';
 
 function str(item: object, key: string, max = 2000): string | undefined {
@@ -42,18 +43,15 @@ export async function POST(req: NextRequest) {
   const { participantId, trialIndex, websiteMode, view_start, duration_ms, interactions, feedback, issue_markers } = body;
   const mode = websiteMode === 'synthetic' ? 'synthetic' : 'real';
 
-  if (!participantId || typeof participantId !== 'string') {
-    return NextResponse.json({ error: 'Missing participantId' }, { status: 400 });
+  if (!isSafeParticipantId(participantId)) {
+    return NextResponse.json({ error: 'Missing or malformed participantId' }, { status: 400 });
   }
   if (typeof trialIndex !== 'number') {
     return NextResponse.json({ error: 'Missing trialIndex' }, { status: 400 });
   }
 
   try {
-    await withResultsLock(async (data) => {
-      const participant = data[participantId];
-      if (!participant) throw new Error(`Participant "${participantId}" not found`);
-
+    const runComplete = await withExistingParticipant(participantId, (participant) => {
       const trials = mode === 'synthetic' ? participant.synthetic_trials : participant.trials;
       if (!trials) throw new Error(`No ${mode} trials for participant "${participantId}"`);
       const trial = trials.find(t => t.index === trialIndex);
@@ -70,7 +68,11 @@ export async function POST(req: NextRequest) {
       } else if (trial.view_start) {
         trial.duration_ms = Date.now() - new Date(trial.view_start).getTime();
       }
-      if (Array.isArray(interactions)) {
+      // The client sends its full in-memory trace as the authoritative final
+      // write, but the MV3 service worker can be evicted mid-task and lose that
+      // buffer — in which case the incrementally saved copy on disk is the more
+      // complete one. Keep whichever has more events.
+      if (Array.isArray(interactions) && interactions.length >= (trial.interactions?.length ?? 0)) {
         trial.interactions = interactions as InteractionEvent[];
       }
       if (typeof feedback === 'string' && feedback.trim()) {
@@ -80,7 +82,12 @@ export async function POST(req: NextRequest) {
       if (markers) {
         trial.issue_markers = markers;
       }
+
+      return trials.every(t => t.completed);
     });
+
+    // Snapshot the participant's shard once their run is done. Fire-and-forget.
+    if (runComplete) void backupParticipant(participantId);
 
     return NextResponse.json({ success: true });
   } catch (err: unknown) {

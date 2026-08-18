@@ -10,7 +10,8 @@
     "build": "next build",
     "build:synthetic-websites": "node scripts/build-local-synthetic-websites.mjs",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --import tsx --test test/*.test.mts"
   },
   "dependencies": {
     "googleapis": "^171.4.0",

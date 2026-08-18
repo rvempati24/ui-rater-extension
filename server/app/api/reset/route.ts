@@ -1,11 +1,8 @@
 import { NextResponse } from 'next/server';
-import fs from 'fs/promises';
-import { RESULTS_PATH } from '@/lib/paths';
+import { deleteAllParticipants } from '@/lib/results';
 
-const TMP_PATH = RESULTS_PATH + '.tmp';
-
+// Admin-gated (see middleware.ts). Destructive: drops every participant shard.
 export async function POST() {
-  await fs.writeFile(TMP_PATH, '{}', 'utf-8');
-  await fs.rename(TMP_PATH, RESULTS_PATH);
-  return NextResponse.json({ ok: true, message: 'results.json reset to {}' });
+  const removed = await deleteAllParticipants();
+  return NextResponse.json({ ok: true, removed, message: `Deleted ${removed} participant shard(s)` });
 }
