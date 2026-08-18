@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withResultsLock } from '@/lib/results';
 import { InteractionEvent, IssueMarker } from '@/types';
 
+function str(item: object, key: string, max = 2000): string | undefined {
+  const v = (item as Record<string, unknown>)[key];
+  return typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined;
+}
+
 function normalizeMarkers(raw: unknown): IssueMarker[] | null {
   if (!Array.isArray(raw)) return null;
   const markers: IssueMarker[] = [];
@@ -9,13 +14,24 @@ function normalizeMarkers(raw: unknown): IssueMarker[] | null {
     if (!item || typeof item !== 'object') continue;
     const ts = (item as { ts_ms?: unknown }).ts_ms;
     if (typeof ts !== 'number' || !Number.isFinite(ts) || ts < 0) continue;
-    const noteRaw = (item as { note?: unknown }).note;
     const createdRaw = (item as { created_at?: unknown }).created_at;
-    markers.push({
+    const sevRaw = (item as { severity?: unknown }).severity;
+    const marker: IssueMarker = {
       ts_ms: Math.round(ts),
-      note: typeof noteRaw === 'string' ? noteRaw.slice(0, 2000) : '',
       created_at: typeof createdRaw === 'string' ? createdRaw : new Date().toISOString(),
-    });
+    };
+    const where = str(item, 'where');
+    const what = str(item, 'what');
+    const expected = str(item, 'expected');
+    const category = str(item, 'category', 100);
+    const note = str(item, 'note');
+    if (where) marker.where = where;
+    if (what) marker.what = what;
+    if (expected) marker.expected = expected;
+    if (category) marker.category = category;
+    if (sevRaw === 'minor' || sevRaw === 'major') marker.severity = sevRaw;
+    if (note) marker.note = note;
+    markers.push(marker);
   }
   markers.sort((a, b) => a.ts_ms - b.ts_ms);
   return markers;

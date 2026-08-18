@@ -92,7 +92,8 @@
       margin-bottom: 10px;
       background: #fafafa;
     }
-    .marker-top { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .marker-top { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .marker-num { font-size: 12px; font-weight: 600; color: #6b7280; }
     .marker-time {
       font-variant-numeric: tabular-nums;
       font-weight: 600;
@@ -115,9 +116,14 @@
       line-height: 1;
     }
     .marker-del:hover { color: #dc2626; }
-    .marker textarea, .feedback textarea {
+    .field { margin-bottom: 10px; }
+    .field-label { font-size: 12px; font-weight: 600; color: #374151; margin-bottom: 2px; }
+    .field-hint { font-size: 11px; color: #9ca3af; margin-bottom: 4px; }
+    .marker input[type="text"],
+    .marker textarea,
+    .marker select,
+    .feedback textarea {
       width: 100%;
-      min-height: 54px;
       padding: 8px 10px;
       border: 1px solid #d1d5db;
       border-radius: 6px;
@@ -127,8 +133,30 @@
       outline: none;
       background: white;
     }
-    .marker textarea:focus, .feedback textarea:focus { border-color: #2563eb; }
+    .marker textarea { min-height: 48px; }
+    .marker input:focus, .marker textarea:focus, .marker select:focus,
+    .feedback textarea:focus { border-color: #2563eb; }
+    .marker .invalid { border-color: #dc2626; background: #fef2f2; }
+    .severity { display: flex; gap: 14px; align-items: center; padding: 4px 2px; }
+    .severity.invalid { outline: 1px solid #dc2626; border-radius: 6px; padding: 4px 6px; }
+    .severity input { width: auto; margin-right: 5px; }
+    .severity label { font-size: 13px; color: #374151; cursor: pointer; }
+    .marker-error {
+      font-size: 12px;
+      color: #dc2626;
+      background: #fef2f2;
+      border-radius: 6px;
+      padding: 6px 8px;
+      margin-top: 4px;
+    }
     .empty { color: #9ca3af; font-size: 13px; padding: 8px 0; }
+    .no-issues-row {
+      display: flex; align-items: center; gap: 8px;
+      margin-top: 14px; padding: 10px 12px;
+      background: #f3f4f6; border-radius: 8px; font-size: 13px; color: #374151;
+    }
+    .no-issues-row input { width: 16px; height: 16px; }
+    .no-issues-row.dim { opacity: 0.5; }
     .feedback { margin-top: 20px; }
     .feedback textarea { min-height: 80px; }
     .actions { display: flex; gap: 10px; margin-top: 20px; }
@@ -169,16 +197,21 @@
 
       <div class="flag-row">
         <button class="btn btn-flag" id="flagBtn">⚑ Flag issue at <span id="flagTime">0:00</span></button>
-        <span class="hint">Scrub to the moment you hit a problem, then flag it. Add a note to explain.</span>
+        <span class="hint">Scrub to the moment you hit a problem, then flag it and describe it.</span>
       </div>
     </div>
 
     <!-- Right: markers + feedback + submit -->
     <div class="panel">
       <h3>Usability issues</h3>
-      <div class="hint">Timestamped notes are matched to the video and your interactions for analysis.</div>
+      <div class="hint">For each problem, say <strong>where</strong> it happened, <strong>what</strong> went wrong, and <strong>what you expected</strong>. Be specific — name the button or field.</div>
       <ul class="markers" id="markerList"></ul>
       <div class="empty" id="markerEmpty">No issues flagged yet.</div>
+
+      <label class="no-issues-row dim" id="noIssuesRow">
+        <input type="checkbox" id="noIssues" disabled>
+        I completed this task with no usability problems.
+      </label>
 
       <div class="feedback">
         <div class="label">Overall feedback (optional)</div>
@@ -187,7 +220,6 @@
 
       <div class="actions">
         <button class="btn btn-success" id="submitBtn">Submit &amp; continue</button>
-        <button class="btn btn-ghost" id="skipBtn">No issues — continue</button>
       </div>
       <div class="status hidden" id="status"></div>
     </div>

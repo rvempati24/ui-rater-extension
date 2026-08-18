@@ -24,7 +24,15 @@ export interface InteractionEvent {
 
 export interface IssueMarker {
   ts_ms: number;          // offset into the task recording, in milliseconds
-  note: string;           // participant's description of the usability issue (may be empty)
+  // Structured fields mirror the LLM judge's issue object so human annotations
+  // can be scored on the same axes. `where`/`what`/`expected` are required in the
+  // editor; `note` is retained for backward-compat with older data.
+  where?: string;         // element/area the participant was using (e.g. "the 'Add' button")
+  what?: string;          // what the participant did and what went wrong
+  expected?: string;      // what the participant expected to happen instead
+  severity?: 'minor' | 'major';
+  category?: string;      // optional coarse grouping (navigation, formatting, …)
+  note?: string;          // legacy free-text description (may be empty)
   created_at?: string;    // ISO timestamp of when the marker was added
 }
 
