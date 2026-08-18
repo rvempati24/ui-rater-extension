@@ -1,10 +1,19 @@
 {
   "manifest_version": 3,
   "name": "UI Rater - Task Tracker",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Tracks user interactions and records video on real websites for the UI task completion study",
-  "permissions": ["storage", "activeTab", "scripting", "tabs", "tabCapture", "offscreen"],
-  "host_permissions": ["<all_urls>"],
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting",
+    "tabs",
+    "tabCapture",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
   "action": {
     "default_popup": "extension/popup.html",
     "default_icon": {
@@ -18,14 +27,20 @@
   },
   "commands": {
     "begin_task": {
-      "suggested_key": { "default": "Alt+Shift+S" },
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
       "description": "Begin / start the next study task"
     }
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["extension/content.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "extension/content.js"
+      ],
       "run_at": "document_idle"
     }
   ],

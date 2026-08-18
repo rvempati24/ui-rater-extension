@@ -7,7 +7,8 @@
 // can be scored against the judge on the same axes. Required fields + a vagueness
 // gate keep the human input specific enough to be comparable.
 
-const DEFAULT_SERVER = 'http://localhost:3000';
+// UI_RATER_SERVER comes from config.js, loaded before this script.
+const DEFAULT_SERVER = UI_RATER_SERVER;
 
 const $ = (id) => document.getElementById(id);
 
@@ -288,7 +289,7 @@ async function loadContext() {
   const task = data.tasks[index];
   ctx = {
     participantId: data.participantId,
-    serverUrl: data.serverUrl || DEFAULT_SERVER,
+    serverUrl: DEFAULT_SERVER,
     websiteMode: data.websiteMode === 'synthetic' ? 'synthetic' : 'real',
     taskIndex: index + 1,
     total: data.tasks.length,

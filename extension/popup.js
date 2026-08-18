@@ -1,4 +1,5 @@
-const DEFAULT_SERVER = 'http://localhost:3000';
+// UI_RATER_SERVER comes from config.js, loaded before this script.
+const DEFAULT_SERVER = UI_RATER_SERVER;
 
 const $ = (id) => document.getElementById(id);
 
@@ -18,7 +19,7 @@ async function init() {
   if (data.participantId && data.tasks) {
     state = {
       participantId: data.participantId,
-      serverUrl: data.serverUrl || DEFAULT_SERVER,
+      serverUrl: DEFAULT_SERVER,
       websiteMode: data.websiteMode || 'real',
       tasks: data.tasks,
       currentTaskIndex: data.currentTaskIndex || 0,
@@ -30,7 +31,6 @@ async function init() {
     }
   } else {
     showSetup();
-    if (data.serverUrl) $('serverInput').value = data.serverUrl;
   }
 }
 
@@ -108,7 +108,7 @@ function showError(containerId, msg) {
 
 async function loadTasks(websiteMode) {
   const pid = $('participantInput').value.trim();
-  const server = $('serverInput').value.trim() || DEFAULT_SERVER;
+  const server = DEFAULT_SERVER;
 
   if (!pid) {
     showError('setupError', 'Please enter a participant ID.');

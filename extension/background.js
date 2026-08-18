@@ -1,4 +1,7 @@
-const DEFAULT_SERVER = 'http://localhost:3000';
+importScripts('/extension/config.js');
+
+// UI_RATER_SERVER / UI_RATER_SERVER_URL_VERSION come from config.js.
+const DEFAULT_SERVER = UI_RATER_SERVER;
 
 let collectedInteractions = [];
 let recordingTabId = null;
@@ -51,6 +54,58 @@ async function stopRecording(serverUrl, participantId, taskIndex, websiteMode) {
   });
 }
 
+// How many events the server has acknowledged for the current task. The flush
+// below sends only what comes after this, instead of re-uploading the whole
+// trace every 10s — that resend grew with the task and, across a study, was the
+// bulk of the collection server's write load.
+let ackedInteractions = 0;
+let flushInFlight = false;
+
+function resetFlushState() {
+  ackedInteractions = 0;
+  flushInFlight = false;
+}
+
+// Send the events the server hasn't acknowledged yet. `offset` tells the server
+// where our chunk begins; it replies with its authoritative count, so a dropped
+// request is simply resent on the next flush and a lost server-side save makes
+// us rewind. Only one flush is in flight at a time, so offsets stay ordered.
+async function flushInteractions(viewStart) {
+  if (flushInFlight) return;
+  const data = await chrome.storage.local.get([
+    'participantId', 'currentTaskIndex', 'tasks', 'websiteMode',
+  ]);
+  if (!data.participantId || !data.tasks) return;
+
+  const offset = Math.min(ackedInteractions, collectedInteractions.length);
+  const pending = collectedInteractions.slice(offset);
+  if (pending.length === 0) return;
+
+  flushInFlight = true;
+  try {
+    const res = await fetch(`${DEFAULT_SERVER}/api/partial-save`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        participantId: data.participantId,
+        trialIndex: (data.currentTaskIndex || 0) + 1,
+        websiteMode: data.websiteMode || 'real',
+        view_start: viewStart,
+        offset,
+        interactions: pending,
+      }),
+    });
+    const body = await res.json().catch(() => null);
+    if (res.ok && body && typeof body.count === 'number') {
+      ackedInteractions = Math.min(body.count, collectedInteractions.length);
+    }
+  } catch {
+    // Leave ackedInteractions where it is; the next flush resends this chunk.
+  } finally {
+    flushInFlight = false;
+  }
+}
+
 // Fire-and-resolve a message to a content script; never rejects.
 function sendToTab(tabId, message) {
   return new Promise((resolve) => {
@@ -67,8 +122,9 @@ function sendToTab(tabId, message) {
 async function snapshotAndStopRecording() {
   await chrome.storage.local.set({ _snapshotInteractions: [...collectedInteractions] });
   collectedInteractions = [];
+  resetFlushState();
   const data = await chrome.storage.local.get(['serverUrl', 'participantId', 'currentTaskIndex', 'websiteMode']);
-  const serverUrl = data.serverUrl || DEFAULT_SERVER;
+  const serverUrl = DEFAULT_SERVER;
   const taskIndex = (data.currentTaskIndex || 0) + 1;
   await stopRecording(serverUrl, data.participantId, taskIndex, data.websiteMode || 'real');
 }
@@ -87,6 +143,7 @@ async function beginTask(tab) {
   const task = data.tasks[index];
 
   collectedInteractions = [];
+  resetFlushState();
 
   // Capture first, before any navigation revokes the activeTab grant.
   let recError = null;
@@ -132,21 +189,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (Array.isArray(msg.interactions)) {
       collectedInteractions.push(...msg.interactions);
     }
-    chrome.storage.local.get(['participantId', 'serverUrl', 'currentTaskIndex', 'tasks', 'websiteMode'], (data) => {
-      if (!data.participantId || !data.tasks) return;
-      const serverUrl = data.serverUrl || DEFAULT_SERVER;
-      fetch(`${serverUrl}/api/partial-save`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          participantId: data.participantId,
-          trialIndex: (data.currentTaskIndex || 0) + 1,
-          websiteMode: data.websiteMode || 'real',
-          view_start: msg.viewStart,
-          interactions: collectedInteractions,
-        }),
-      }).catch(() => {});
-    });
+    void flushInteractions(msg.viewStart);
     return false;
   }
 
@@ -230,8 +273,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
         const data = await chrome.storage.local.get(['serverUrl', 'participantId', 'currentTaskIndex', 'tasks', 'websiteMode']);
         const taskIndex = (data.currentTaskIndex || 0) + 1;
-        await stopRecording(data.serverUrl || DEFAULT_SERVER, data.participantId, taskIndex, data.websiteMode || 'real');
+        await stopRecording(DEFAULT_SERVER, data.participantId, taskIndex, data.websiteMode || 'real');
         collectedInteractions = [];
+        resetFlushState();
 
         const advanced = (data.currentTaskIndex || 0) + 1;
         const total = data.tasks?.length || 0;
@@ -252,7 +296,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: false, error: 'Not configured' });
         return;
       }
-      const serverUrl = data.serverUrl || DEFAULT_SERVER;
+      const serverUrl = DEFAULT_SERVER;
       const allInteractions = data._snapshotInteractions || [...collectedInteractions];
       const viewStart = msg.viewStart;
       const durationMs = msg.durationMs || 0;
@@ -280,6 +324,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (!res.ok) throw new Error(`Server error: ${res.status}`);
 
         collectedInteractions = [];
+        resetFlushState();
         await chrome.storage.local.remove(['_snapshotInteractions', '_reviewing', '_tracking', '_originTime', '_viewStart', '_durationMs']);
 
         // Advance to the next task. On the final task this sets currentTaskIndex
@@ -299,7 +344,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       chrome.storage.local.get(['serverUrl', 'participantId', 'currentTaskIndex'], async (data) => {
         const taskIndex = (data.currentTaskIndex || 0) + 1;
-        await stopRecording(data.serverUrl || DEFAULT_SERVER, data.participantId, taskIndex);
+        await stopRecording(DEFAULT_SERVER, data.participantId, taskIndex);
       });
     })();
     return false;
@@ -307,15 +352,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === 'CLEAR_INTERACTIONS') {
     collectedInteractions = [];
+    resetFlushState();
     return false;
   }
 });
 
+// Adopt the configured server URL, overwriting any address a previous build
+// stored. This used to only seed when unset, which meant an install that had
+// ever run against localhost kept posting there after the update — the
+// participant would work through the whole study and none of it would arrive.
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.storage.local.get(['serverUrl'], (data) => {
-    if (!data.serverUrl) {
-      chrome.storage.local.set({ serverUrl: DEFAULT_SERVER });
-    }
+  chrome.storage.local.get(['serverUrl', 'serverUrlVersion'], (data) => {
+    if (data.serverUrl === DEFAULT_SERVER && data.serverUrlVersion === UI_RATER_SERVER_URL_VERSION) return;
+    chrome.storage.local.set({
+      serverUrl: DEFAULT_SERVER,
+      serverUrlVersion: UI_RATER_SERVER_URL_VERSION,
+    });
   });
 });
 
