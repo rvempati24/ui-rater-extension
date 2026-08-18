@@ -5,42 +5,35 @@ Chrome extension that tracks user interactions and records video while participa
 ## Requirements
 
 - Google Chrome (version 116 or later)
-- Node.js **v20 LTS** or **v22 LTS** (odd-numbered versions like 21, 23 are not supported)
-- npm (included with Node.js)
-- Git
+
+That's it — there is no server to install and nothing to build. The study server
+is hosted by the research team.
 
 ## Setup
 
-### 1. Clone the repository
+### 1. Download the extension
+
+Download this repository as a ZIP (**Code → Download ZIP** on GitHub) and unzip
+it somewhere you'll remember, or clone it:
 
 ```bash
 git clone https://github.com/rvempati24/ui-rater-extension.git
-cd ui-rater-extension
 ```
 
-### 2. Start the local server
-
-```bash
-cd server
-npm install
-npm run dev
-```
-
-The server runs at `http://localhost:3000` and stores all data locally in `server/data/results.json`. No data is sent to any remote server.
-
-### 3. Install the Chrome extension
+### 2. Install it in Chrome
 
 1. Open Chrome and go to `chrome://extensions/`
 2. Enable **Developer mode** (top-right toggle)
-3. Click **Load unpacked** and select the `ui-rater-extension` folder (the root of the repo, not the `server` subfolder)
+3. Click **Load unpacked** and select the `ui-rater-extension` folder (the root
+   of the repo, not the `extension/` subfolder)
 4. Pin the extension icon in the toolbar for easy access
 
 ## Completing the Study
 
 1. Click the extension icon in the Chrome toolbar
-2. Enter your assigned **Participant ID** (e.g., P001)
-3. Set the server URL to `http://localhost:3000`
-4. Click **Load Tasks**
+2. Enter your assigned **Participant ID** (e.g., `P001-7f3a9c2e`) — use it
+   exactly as the research team sent it, including the part after the dash
+3. Click **Load Tasks**
 
 For each task:
 
@@ -74,10 +67,13 @@ Tasks are sourced from the [Mind2Web](https://github.com/OSU-NLP-Group/Mind2Web)
 
 ## Returning Your Data
 
-When all tasks are complete, send the `data/` folder to the research team. It contains:
+Nothing to return — your data is saved to the study server as you go, task by
+task. If you lose your connection mid-task, the extension keeps buffering and
+resends once you're back online.
 
-1. **Interaction data**: `data/results.json`
-2. **Task recordings**: `data/recordings/` (one `.webm` video per task, e.g., `P001_task1.webm`)
+If you need to stop partway through, just close Chrome. Reopen the extension
+later, enter the same participant ID, and you'll resume at the next unfinished
+task.
 
 ## What Is Collected
 
@@ -102,7 +98,9 @@ All timestamps are relative to task start (timestamp 0 = clicked "Begin Task").
 
 ### Video Recording
 
-Each task is recorded as a `.webm` video file capturing the browser tab contents. Videos are saved automatically to `data/recordings/` when a task is completed (e.g., `P001_task1.webm`). Video is recorded at 1.5 Mbps.
+Each task is recorded as a `.webm` video capturing the browser tab contents. The
+video uploads to the study server when you finish the task. Video is recorded at
+1.5 Mbps.
 
 ### What Is NOT Collected
 
@@ -115,11 +113,11 @@ Each task is recorded as a `.webm` video file capturing the browser tab contents
 
 ## Data Format
 
-The `results.json` file contains one entry per participant with an array of 10 trials:
+The server stores one file per participant, each holding an array of trials:
 
 ```json
 {
-  "P001": {
+  "P001-7f3a9c2e": {
     "trials": [
       {
         "index": 1,
@@ -163,19 +161,19 @@ ui-rater-extension/
 │                          Produces WebM video blobs
 ├── popup.html/js          Participant-facing UI for task management
 │
-└── server/                Local data server (Next.js)
+└── config.js              The study server URL, compiled into the extension
+
+└── server/                Collection server (Next.js) — runs on the study VPS,
+    │                      not on your machine
     └── app/api/               REST endpoints for receiving data
         ├── tasks/             GET — returns task list for participant
         ├── complete-task/     POST — saves completed task data
-        ├── partial-save/      POST — periodic saves during task
+        ├── partial-save/      POST — incremental saves during a task
         └── upload-recording/  POST — receives video recordings
-
-└── data/                      All study output (send this folder back)
-    ├── results.json           Interaction traces + feedback
-    └── recordings/            Task videos, e.g. P001_task1.webm
 ```
 
-All processing happens locally. The only network traffic is between the participant's browser and the real websites they visit during tasks.
+Your browser talks to two things during the study: the websites you're given
+tasks on, and the study server that stores your traces and recordings.
 
 ## Estimated Time
 

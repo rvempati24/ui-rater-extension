@@ -1,30 +1,32 @@
 #!/usr/bin/env bash
 #
-# One-command launcher for the UI Rater study.
+# LOCAL DEVELOPMENT launcher — for researchers/developers, not participants.
 #
-# Always starts the collection server (:3000). The local website-server (:4173)
-# and the synthetic-site build are only started when the synthetic provider needs
-# them (local / huggingface); with the VPS (mind2web) provider or real sites they
-# are skipped. Press Ctrl+C to stop everything.
+# Participants don't run anything: the collection server lives on the VPS and its
+# URL is compiled into the extension (extension/config.js). Use this only to run
+# the stack on your own machine while developing.
+#
+# Starts the collection server on :3000. The local website-server (:4173) and the
+# synthetic-site build only start when the synthetic provider needs them
+# (local / huggingface); with the VPS (mind2web) provider they're skipped.
 #
 #   ./start-study.sh
 #
-# Env:
-#   SYNTHETIC_WEBSITE_PROVIDER   local (default) | huggingface | mind2web
-#   MIND2WEB_API_URL             VPS API base URL when provider=mind2web
+# To point the extension at your local server instead of the VPS, temporarily
+# edit UI_RATER_SERVER in extension/config.js and reload the extension.
 #
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-# Load study config (provider, VPS URL, …) and export it so both this script and
+# Load dev config (provider, VPS URL, …) and export it so both this script and
 # the collection server inherit it — no manual `export` needed.
 if [ -f study.env ]; then
   set -a; . ./study.env; set +a
 fi
 
-blue()  { printf "\033[1;34m[study]\033[0m %s\n" "$*"; }
+blue()  { printf "\033[1;34m[dev]\033[0m %s\n" "$*"; }
 green() { printf "\033[1;32m%s\033[0m\n" "$*"; }
 red()   { printf "\033[1;31m%s\033[0m\n" "$*" >&2; }
 
@@ -49,7 +51,7 @@ case "$PROVIDER" in
 esac
 
 export UI_RATER_REPO_DIR="$ROOT"
-mkdir -p .study-logs
+mkdir -p .study-logs data/participants data/recordings
 PIDS=()
 
 # --- Collection server (always) ------------------------------------------
@@ -96,9 +98,10 @@ $NEED_WEBSITE_SERVER && wait_for "http://127.0.0.1:4173/api/v1/health/live" "Web
 
 green ""
 green "════════════════════════════════════════════════════════════════"
-green "  Study servers are running."
+green "  Local dev servers are running."
 green "════════════════════════════════════════════════════════════════"
 printf '\n  Collection server : http://localhost:3000   (tasks, traces, recordings)\n'
+printf '  Store             : %s/data/participants/\n' "$ROOT"
 if $NEED_WEBSITE_SERVER; then
   printf '  Website server    : http://127.0.0.1:4173   (hosts local synthetic sites)\n'
 elif [ "$PROVIDER" = "mind2web" ]; then
@@ -106,18 +109,11 @@ elif [ "$PROVIDER" = "mind2web" ]; then
 fi
 cat <<EOF
 
-  Load the Chrome extension (one-time):
-    1. Open  chrome://extensions/
-    2. Turn on  Developer mode  (top-right)
-    3. Click  Load unpacked  and select this folder:
-         $ROOT
-       (the repo root — not the extension/ subfolder)
-    4. Pin the "UI Rater" icon to the toolbar.
-
-  Run the study:
-    • Open the extension, set Server URL to  http://localhost:3000
-    • Enter a Participant ID (e.g. P001) and Load Tasks
-    • "Real Webs" uses live sites; "Synthetic Webs" uses the hosted sites
+  To exercise the extension against THIS server rather than the VPS:
+    1. Edit  extension/config.js  →  UI_RATER_SERVER = 'http://localhost:3000'
+    2. Reload the extension at  chrome://extensions/
+    3. Use a T00x test ID from  server/config/participants.json
+    4. Revert config.js before committing.
 
   Logs: .study-logs/
   Press Ctrl+C to stop.

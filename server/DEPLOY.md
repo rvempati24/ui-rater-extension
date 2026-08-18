@@ -1,30 +1,47 @@
 # Deploying the collection server on a VPS
 
-The collection server (Next.js) stores participant results (`data/results.json`)
-and video recordings (`data/recordings/*.webm`). Hosting it on a shared VPS lets
-the extension connect to one URL so participants don't run a local server.
+The collection server (Next.js) is the single place every participant's data
+lands: per-participant trial records under `data/participants/<PID>.json` and
+task videos under `data/recordings/*.webm`. Participants point nothing at
+localhost — the server URL is baked into the extension, and the only thing they
+type is their participant ID.
+
+Two VPSes are involved and they are deliberately separate:
+
+| Host | Role |
+|---|---|
+| `vps-58eb87c1.vps.ovh.us` | **Collection server** — this document |
+| `vps-17fe5477.vps.ovh.us` | Hosts the synthetic mind2web sites + the hosting API on :8090 |
 
 ## What's already in place
 
-- **CORS** is open on `/api/*` (`next.config.ts`), so the extension can call it
-  from any machine.
-- The extension has a **Server URL** field (popup) and `<all_urls>` host
-  permission, so participants just point it at the VPS.
+- **CORS** is open on `/api/*` (`next.config.ts`). (The extension fetches with
+  host permissions, so this mostly matters for manual/browser calls.)
+- **The extension has the server URL compiled in** (`extension/config.js`), so
+  participants never see a URL field.
 - **Admin routes are token-gated** (`middleware.ts`): `/api/reset`,
-  `/api/export`, `/api/admin/*` require `STUDY_ADMIN_TOKEN`. The
-  participant-facing routes (`complete-task`, `upload-recording`, `tasks`,
-  `validate-participant`, …) stay open — they require a valid pre-seeded
-  participantId, so the extension needs no token.
+  `/api/export`, `/api/admin/*`, and `GET /api/upload-recording` require
+  `STUDY_ADMIN_TOKEN`. The participant-facing routes (`tasks`, `complete-task`,
+  `partial-save`, `POST /api/upload-recording`, `validate-participant`) stay
+  open — they require a valid pre-seeded participant ID — so the extension needs
+  no token.
+- **Participant IDs are unguessable** (`P001-7f3a9c2e`). Since the extension
+  carries no token, the ID *is* the credential: it's the only thing standing
+  between a public URL and an open write endpoint. Regenerate with
+  `node scripts/generate-participant-ids.mjs`.
+- **The store is sharded per participant**, so concurrent participants don't
+  contend on one document and one corrupt file can't take out the study.
 
 ## Important constraints
 
-- **Run a SINGLE instance.** The results write-lock (`lib/results.ts`
-  `withResultsLock`) is in-process only. pm2 cluster mode / two instances will
-  corrupt `results.json`. Use one systemd service or `pm2 start … -i 1`.
 - **Use HTTPS with no upload size cap.** Recordings POST as raw bodies to
-  `/api/upload-recording`. Caddy (below) auto-provisions TLS and has no default
-  body-size limit. (nginx would need `client_max_body_size` raised or uploads
-  413.)
+  `/api/upload-recording` (typically 4–17MB, capped server-side at 200MB). Caddy
+  auto-provisions TLS and has no default body-size limit. nginx would need
+  `client_max_body_size` raised or uploads 413.
+- **Disk**: budget ~10GB for a 50-participant study (25 tasks × ~8MB each), plus
+  backups. Watch free space.
+- **Privacy**: screen recordings and interaction traces live on this VPS —
+  reflect that in consent / IRB.
 
 ## Steps
 
@@ -48,18 +65,36 @@ npm run build
 Make sure the participant/task config is present and `data/` is writable:
 
 ```bash
-ls config/participants.json config/trials-config.json   # must exist (participants are pre-seeded)
-mkdir -p data/recordings
+ls config/participants.json config/trials-config.json   # participants are pre-seeded
+mkdir -p ../data/recordings ../data/participants
 ```
 
-### 3. Configure the admin token
+### 3. Configure
 
 ```bash
 cp .env.example .env.production
-# edit .env.production and set STUDY_ADMIN_TOKEN to `openssl rand -hex 32`
+# set STUDY_ADMIN_TOKEN to `openssl rand -hex 32`
+# set STUDY_DATA_DIR to the absolute path of the data/ dir above
+# set MIND2WEB_API_URL / MIND2WEB_API_TOKEN for synthetic mode
 ```
 
-### 4. Run as a single service (bound to localhost, behind the proxy)
+### 4. Migrate an existing single-file store (only if upgrading)
+
+If this deployment already has a `data/results.json` from before the shard
+split, convert it once:
+
+```bash
+STUDY_DATA_DIR=/home/ubuntu/ui-rater-extension/data \
+  node scripts/migrate-to-shards.mjs --dry-run   # inspect
+STUDY_DATA_DIR=/home/ubuntu/ui-rater-extension/data \
+  node scripts/migrate-to-shards.mjs             # commit
+```
+
+It writes `data/participants/<PID>.json` and renames the original to
+`results.json.pre-shard` rather than deleting it. Fresh deployments can skip
+this.
+
+### 5. Run as a service
 
 ```bash
 sudo tee /etc/systemd/system/ui-rater.service >/dev/null <<'EOF'
@@ -78,7 +113,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now ui-rater
 ```
 
-### 5. HTTPS via Caddy
+### 6. HTTPS via Caddy
 
 ```bash
 sudo tee /etc/caddy/Caddyfile >/dev/null <<'EOF'
@@ -89,35 +124,59 @@ EOF
 sudo systemctl reload caddy
 ```
 
-Caddy auto-provisions a Let's Encrypt cert for the public hostname. Admin routes
-are already protected by the token in the app, so no basic_auth is needed — but
-you can add it as belt-and-suspenders.
+### 7. Lock down the site-hosting VPS
 
-### 6. Point the extension at the server
-
-Participants set the **Server URL** field to `https://vps-58eb87c1.vps.ovh.us`,
-or change `DEFAULT_SERVER` in `extension/popup.js`, `extension/background.js`,
-and `extension/editor.js` and reship the extension.
-
-## Using the admin routes (now that they're gated)
+The collection server is the only thing that needs to reach the mind2web API, so
+stop exposing it to the internet. On `vps-17fe5477`:
 
 ```bash
-# export all results
+sudo ufw delete allow 8090/tcp                     # drop the blanket rule
+sudo ufw allow from <collection-vps-ip> to any port 8090 proto tcp
+```
+
+and set `MIND2WEB_STATUS_PUBLIC=0` in its systemd unit so the status endpoint
+requires the token too.
+
+### 8. Smoke-test before any real participant
+
+```bash
+TOKEN=<your admin token>
+BASE=https://vps-58eb87c1.vps.ovh.us
+PID=<a T00x test id from config/participants.json>
+
+curl -s "$BASE/api/tasks?participantId=$PID&websiteMode=real" | head -c 200
+curl -s -o /dev/null -w '%{http_code}\n' "$BASE/api/export"                 # expect 401
+curl -s -o /dev/null -w '%{http_code}\n' "$BASE/api/export?token=$TOKEN"    # expect 200
+```
+
+Then run one real task end-to-end with the extension and confirm
+`data/participants/$PID.json` and `data/recordings/${PID}_task1.webm` appear.
+
+## Using the admin routes
+
+```bash
+# export all results (merged from the shards)
 curl -H "Authorization: Bearer $STUDY_ADMIN_TOKEN" \
   https://vps-58eb87c1.vps.ovh.us/api/export -o results.json
 
-# or in a browser (download): append the token as a query param
-# https://vps-58eb87c1.vps.ovh.us/api/export?token=YOUR_TOKEN
+# download one recording
+curl -H "Authorization: Bearer $STUDY_ADMIN_TOKEN" \
+  "https://vps-58eb87c1.vps.ovh.us/api/upload-recording?participantId=P001-7f3a9c2e&taskIndex=1" \
+  -o P001_task1.webm
 
-# reset (destructive)
+# reset (destructive — deletes every participant shard)
 curl -X POST -H "Authorization: Bearer $STUDY_ADMIN_TOKEN" \
   https://vps-58eb87c1.vps.ovh.us/api/reset
 ```
 
+The analysis side pulls both in one step — see
+`ui-rater-analysis/scripts/pull-study-data.sh`.
+
 ## Operational notes
 
-- **Back up** `data/results.json` regularly (single file). e.g. a cron job:
-  `0 * * * * cp ~/ui-rater-extension/data/results.json ~/backups/results_$(date +\%Y\%m\%d\%H).json`
-- **Disk**: webm recordings accumulate; watch free space.
-- **Privacy**: recordings + interaction data live on the VPS — reflect that in
-  consent / IRB.
+- **Backups**: each participant's shard is snapshotted into `data/backups/` when
+  they finish their run, and uploaded to Google Drive if the `GOOGLE_*` env vars
+  are set. Add a cron for the whole directory as well:
+  `0 * * * * rsync -a ~/ui-rater-extension/data/ ~/backups/data/`
+- **Restarts are safe.** Writes are atomic (tmp + rename) and scoped to one
+  participant file, so a restart mid-study can't leave a half-written shard.
