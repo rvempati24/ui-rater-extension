@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import path from 'path';
 import fs from 'fs/promises';
 import { RECORDINGS_DIR } from '@/lib/paths';
+import { isValidParticipant } from '@/lib/participants';
+
+// Observed recordings run ~4-17MB. Cap well above that so a stray request can't
+// fill the VPS disk, but not so tight that a long task is rejected.
+const MAX_RECORDING_BYTES = 200 * 1024 * 1024;
 
 function recordingFilename(participantId: string, taskIndex: string, mode: string): string {
   // Real keeps its legacy name; synthetic is namespaced so the two runs' videos
@@ -11,40 +16,64 @@ function recordingFilename(participantId: string, taskIndex: string, mode: strin
     : `${participantId}_task${taskIndex}.webm`;
 }
 
-export async function POST(req: NextRequest) {
+// Both handlers interpolate these into a filesystem path, so validate before use.
+function parseParams(req: NextRequest) {
   const participantId = req.nextUrl.searchParams.get('participantId');
   const taskIndex = req.nextUrl.searchParams.get('taskIndex');
   const mode = req.nextUrl.searchParams.get('websiteMode') === 'synthetic' ? 'synthetic' : 'real';
 
   if (!participantId || !taskIndex) {
-    return NextResponse.json({ error: 'Missing participantId or taskIndex' }, { status: 400 });
+    return { error: 'Missing participantId or taskIndex' as const };
+  }
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(participantId) || !/^\d{1,4}$/.test(taskIndex)) {
+    return { error: 'Invalid participantId or taskIndex' as const };
+  }
+  return { participantId, taskIndex, mode };
+}
+
+export async function POST(req: NextRequest) {
+  const params = parseParams(req);
+  if ('error' in params) {
+    return NextResponse.json({ error: params.error }, { status: 400 });
+  }
+  const { participantId, taskIndex, mode } = params;
+
+  // Uploads are unauthenticated by design (the extension holds no token), so the
+  // allowlist is the only thing standing between a public URL and an open
+  // write-anything endpoint.
+  if (!(await isValidParticipant(participantId))) {
+    return NextResponse.json({ error: 'Invalid participant ID' }, { status: 404 });
   }
 
-  const recordingsDir = RECORDINGS_DIR;
-  await fs.mkdir(recordingsDir, { recursive: true });
-
-  const filename = recordingFilename(participantId, taskIndex, mode);
-  const filepath = path.join(recordingsDir, filename);
+  const declared = Number(req.headers.get('content-length') || '0');
+  if (declared > MAX_RECORDING_BYTES) {
+    return NextResponse.json({ error: 'Recording too large' }, { status: 413 });
+  }
 
   const buffer = Buffer.from(await req.arrayBuffer());
-  await fs.writeFile(filepath, buffer);
+  if (buffer.length > MAX_RECORDING_BYTES) {
+    return NextResponse.json({ error: 'Recording too large' }, { status: 413 });
+  }
+  if (buffer.length === 0) {
+    return NextResponse.json({ error: 'Empty recording' }, { status: 400 });
+  }
+
+  await fs.mkdir(RECORDINGS_DIR, { recursive: true });
+  const filename = recordingFilename(participantId, taskIndex, mode);
+  await fs.writeFile(path.join(RECORDINGS_DIR, filename), buffer);
 
   return NextResponse.json({ ok: true, filename, size: buffer.length });
 }
 
-// Serve a previously uploaded recording back to the annotation editor.
+// Serve a previously uploaded recording back. Admin-token gated in middleware.ts
+// — this returns a participant's screen capture, so it must not be reachable by
+// anyone who can guess a participant ID.
 export async function GET(req: NextRequest) {
-  const participantId = req.nextUrl.searchParams.get('participantId');
-  const taskIndex = req.nextUrl.searchParams.get('taskIndex');
-  const mode = req.nextUrl.searchParams.get('websiteMode') === 'synthetic' ? 'synthetic' : 'real';
-
-  if (!participantId || !taskIndex) {
-    return NextResponse.json({ error: 'Missing participantId or taskIndex' }, { status: 400 });
+  const params = parseParams(req);
+  if ('error' in params) {
+    return NextResponse.json({ error: params.error }, { status: 400 });
   }
-  // Guard against path traversal in the filename components.
-  if (!/^[A-Za-z0-9_-]+$/.test(participantId) || !/^\d+$/.test(taskIndex)) {
-    return NextResponse.json({ error: 'Invalid participantId or taskIndex' }, { status: 400 });
-  }
+  const { participantId, taskIndex, mode } = params;
 
   const filepath = path.join(RECORDINGS_DIR, recordingFilename(participantId, taskIndex, mode));
 

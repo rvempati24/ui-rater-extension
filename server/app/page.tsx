@@ -1,11 +1,12 @@
 'use client';
 
 import { useState, FormEvent } from 'react';
-import { useRouter } from 'next/navigation';
 
 export default function HomePage() {
-  const router = useRouter();
-  const [slide, setSlide] = useState<1 | 2>(1);
+  // The study itself runs in the Chrome extension; this page exists to record
+  // consent, show the instructions, and confirm the participant's ID before
+  // they open the extension.
+  const [slide, setSlide] = useState<1 | 2 | 3>(1);
   const [participantId, setParticipantId] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -30,7 +31,9 @@ export default function HomePage() {
       const data = await res.json();
 
       if (data.valid) {
-        router.push(`/${trimmed}/1`);
+        setParticipantId(trimmed);
+        setSlide(3);
+        setLoading(false);
       } else {
         setError('Invalid participant ID. Please check your ID and try again.');
         setLoading(false);
@@ -109,9 +112,29 @@ export default function HomePage() {
                 disabled={loading}
                 className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white font-medium rounded-lg px-4 py-2.5 transition-colors"
               >
-                {loading ? 'Verifying...' : 'Start Study'}
+                {loading ? 'Verifying...' : 'Verify ID'}
               </button>
             </form>
+          </>
+        )}
+
+        {slide === 3 && (
+          <>
+            <h1 className="text-2xl font-semibold text-gray-900 mb-4">You&apos;re all set</h1>
+            <p className="text-gray-700 text-sm leading-relaxed mb-6">
+              Your participant ID has been verified:
+            </p>
+            <p className="font-mono text-lg text-gray-900 bg-gray-100 rounded-lg px-4 py-3 mb-6 break-all">
+              {participantId}
+            </p>
+            <ol className="list-decimal list-inside space-y-2 text-sm text-gray-700 mb-8">
+              <li>Click the <span className="font-medium">UI Rater</span> icon in your Chrome toolbar.</li>
+              <li>Enter the participant ID above and click <span className="font-medium">Load Tasks</span>.</li>
+              <li>Work through each task, pressing <span className="font-medium">Done</span> when you finish one.</li>
+            </ol>
+            <p className="text-gray-500 text-sm">
+              You can close this tab. Keep your participant ID handy in case you need to resume later.
+            </p>
           </>
         )}
 
